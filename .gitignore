@@ -1,0 +1,13 @@
+﻿# Environment & API Keys
+.env
+*.env
+
+# Python cache
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Large local caches & vector databases (auto-rebuilt by run_all.py)
+data/qdrant_db_*/
+data/raw_pdfs/

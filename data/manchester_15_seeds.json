@@ -1,0 +1,58 @@
+[
+  {
+    "doc_id": "NAT-CCC-CCRA3-01",
+    "tier": "National",
+    "doc_type": "Statutory Guidance",
+    "publish_year": 2021,
+    "title": "Independent Assessment of UK Climate Risk (CCRA3)",
+    "url": "https://www.theccc.org.uk/publication/independent-assessment-of-uk-climate-risk/"
+  },
+  {
+    "doc_id": "NAT-DEFRA-NAP3-02",
+    "tier": "National",
+    "doc_type": "Statutory Guidance",
+    "publish_year": 2023,
+    "title": "Third National Adaptation Programme (NAP3)",
+    "url": "https://www.gov.uk/government/publications/third-national-adaptation-programme-nap3"
+  },
+  {
+    "doc_id": "NAT-EA-FCERM-04",
+    "tier": "National",
+    "doc_type": "Statutory Guidance",
+    "publish_year": 2020,
+    "title": "National Flood and Coastal Erosion Risk Management Strategy",
+    "url": "https://www.gov.uk/government/publications/national-flood-and-coastal-erosion-risk-management-strategy-for-england--2"
+  },
+  {
+    "doc_id": "NAT-UKHSA-HEAT-05",
+    "tier": "National",
+    "doc_type": "Research Paper",
+    "publish_year": 2024,
+    "title": "Adverse Weather and Health Plan",
+    "url": "https://www.gov.uk/government/publications/adverse-weather-and-health-plan"
+  },
+  {
+    "doc_id": "REG-EA-SEVERN-06",
+    "tier": "Regional",
+    "doc_type": "Statutory Guidance",
+    "publish_year": 2022,
+    "title": "Severn River Basin District Flood Risk Management Plan",
+    "url": "https://www.gov.uk/government/publications/severn-river-basin-district-flood-risk-management-plan"
+  },
+  {
+    "doc_id": "LOC-BRS-STRATEGY-10",
+    "tier": "Local",
+    "doc_type": "Strategy Document",
+    "publish_year": 2020,
+    "title": "Bristol One City Climate Strategy",
+    "url": "https://www.bristolonecity.com/climate/"
+  },
+  {
+    "doc_id": "LOC-BRS-PLAN-15",
+    "tier": "Local",
+    "doc_type": "Statutory Guidance",
+    "publish_year": 2023,
+    "title": "Bristol Local Plan Review and Climate Resilience Policies",
+    "url": "https://www.bristol.gov.uk/residents/planning-and-building-regulations/planning-policy-and-guidance/local-plan/local-plan-review"
+  }
+]
