@@ -5,12 +5,14 @@ import argparse
 import subprocess
 from pathlib import Path
 
-# Automatically load GEMINI_API_KEY from .env if python-dotenv is installed
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass
+# Automatically load GEMINI_API_KEY from .env (with zero external dependencies required)
+if not os.getenv("GEMINI_API_KEY") and os.path.exists(".env"):
+    with open(".env", "r", encoding="utf-8") as _f:
+        for _line in _f:
+            if _line.strip().startswith("GEMINI_API_KEY="):
+                os.environ["GEMINI_API_KEY"] = (
+                    _line.strip().split("=", 1)[1].strip().strip('"').strip("'")
+                )
 
 COUNCIL_CONFIGS = {
     "bristol": {
@@ -32,9 +34,9 @@ PIPELINE_STEPS = [
     ("Step 1 (Dinesh)", "Multi-Tier URL Discovery & Link Verification", "dinesh_build_seeds.py"),
     ("Step 2a (Zainuddin)", "Web & PDF Extraction + Metadata Tagging", "test_phase1.py"),
     ("Step 2b (Zainuddin)", "Excel Audit Workbook & Chart Export", "export_to_excel.py"),
-    ("Step 3 (Dhanush)", "Scanned PDF OCR & HTML Table Repair", "dhanush_ocr_repair.py"),
+    ("Step 3 (Dhanush)", "Scanned PDF OCR & HTML Table Repair", "Dhanush_ocr_repair.py"),
     ("Step 4 (Venkateswarlu)", "Persistent Qdrant Hybrid Vector & BM25 Indexing", "venkateswarlu_qdrant_rag.py"),
-    ("Step 5 (Kesari)", "Gemini 3.8 Flash 4-Section Report Drafting", "kesari_draft_report.py"),
+    ("Step 5 (Kesari)", "Gemini 3.8 Flash 4-Section Report Drafting", "Kesari_draft_report.py"),
     ("Step 6 (Phase 4 QA)", "Citation & Hallucination Audit Gate", "phase4_qa_audit.py"),
     ("Step 7 (Phase 5 Viz)", "5x5 Green Book Climate Risk Matrix", "phase5_risk_matrix.py"),
     ("Step 8 (Phase 6 Web)", "Interactive HTML Executive Dashboard", "phase6_web_dashboard.py"),
@@ -51,10 +53,16 @@ def main():
         help="Target UK council pilot to run (default: bristol)",
     )
     parser.add_argument(
+        "--start-step",
+        type=int,
+        default=1,
+        help="Optional: start from step N (e.g., --start-step 5 to run Kesari + Phase 4 QA only)",
+    )
+    parser.add_argument(
         "--up-to-step",
         type=int,
         default=len(PIPELINE_STEPS),
-        help="Optional: stop after step N (e.g., --up-to-step 5 to run Phases 1-3 only)",
+        help="Optional: stop after step N (e.g., --up-to-step 6 to run Phases 1-4)",
     )
     args = parser.parse_args()
 
@@ -78,20 +86,21 @@ def main():
     run_env["CCRA_SEEDS_PATH"] = cfg["seeds_file"]
     run_env["CCRA_OUTPUT_DIR"] = cfg["output_dir"]
 
-    steps_to_run = PIPELINE_STEPS[: args.up_to_step]
+    steps_to_run = PIPELINE_STEPS[args.start_step - 1 : args.up_to_step]
     start_all = time.time()
 
     print("=" * 74)
     print(f"  UK COUNCIL CCRA PIPELINE — {cfg['name'].upper()} ({cfg['region']})")
     print(f"  Seeds: {cfg['seeds_file']}  |  Output: {cfg['output_dir']}/")
+    print(f"  Range: Step {args.start_step} to Step {args.up_to_step}")
     print("=" * 74)
 
-    for idx, (owner, label, script) in enumerate(steps_to_run, start=1):
+    for idx, (owner, label, script) in enumerate(steps_to_run, start=args.start_step):
         if not Path(script).exists():
             print(f"\n[ERROR] Missing script '{script}'. Ensure all team files are in this directory.")
             sys.exit(1)
 
-        print(f"\n[{idx}/{len(steps_to_run)}] {owner} — {label}")
+        print(f"\n[{idx}/{args.up_to_step}] {owner} — {label}")
         print(f"      Executing: py {script}")
         print("-" * 74)
 

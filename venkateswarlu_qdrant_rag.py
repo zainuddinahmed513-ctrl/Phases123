@@ -11,6 +11,12 @@ OUT_DIR = os.getenv("CCRA_OUTPUT_DIR", "output/bristol")
 DB_PATH = f"data/qdrant_db_{COUNCIL_KEY}"
 COLLECTION = f"{COUNCIL_KEY}_ccra_rag"
 
+if not os.getenv("GEMINI_API_KEY") and os.path.exists(".env"):
+    with open(".env", "r", encoding="utf-8") as _f:
+        for _line in _f:
+            if _line.strip().startswith("GEMINI_API_KEY="):
+                os.environ["GEMINI_API_KEY"] = _line.strip().split("=", 1)[1].strip().strip('"').strip("'")
+                
 ai_client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 
@@ -50,7 +56,6 @@ def build_persistent_index():
     all_chunks = []
     meta_list = []
     for doc in records:
-        # Cap at 12,000 chars per source so huge multi-hundred-page PDFs don't exhaust Free Tier tokens
         text = doc.get("clean_markdown", "")[:12000]
         chunks = [text[i : i + 1200] for i in range(0, len(text), 1000) if len(text[i : i + 1200].strip()) > 100]
         for idx, chunk in enumerate(chunks):
@@ -111,6 +116,34 @@ def search_evidence(query: str, top_k: int = 5) -> list[dict]:
             }
             for h in hits
         ]
+    finally:
+        client.close()
+
+
+def search_evidence_batch(queries: list[str], top_k: int = 5) -> dict[str, list[dict]]:
+    """Embeds all section queries in a single API call to minimize latency and quota usage."""
+    client = QdrantClient(path=DB_PATH)
+    try:
+        q_vecs = embed_texts(queries)
+        results = {}
+        for query, q_vec in zip(queries, q_vecs):
+            hits = client.query_points(
+                collection_name=COLLECTION,
+                query=q_vec,
+                limit=top_k,
+                with_payload=True,
+            ).points
+            results[query] = [
+                {
+                    "doc_id": h.payload["doc_id"],
+                    "year": h.payload["year"],
+                    "tier": h.payload["tier"],
+                    "score": round(h.score, 2),
+                    "text": h.payload["text"],
+                }
+                for h in hits
+            ]
+        return results
     finally:
         client.close()
 
