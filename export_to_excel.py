@@ -1,151 +1,95 @@
 import os
 import json
 from datetime import datetime
-from openpyxl import Workbook
+import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.utils import get_column_letter
-from openpyxl.chart import BarChart, Reference
 
+COUNCIL_KEY = os.getenv("CCRA_COUNCIL_KEY", "bristol").lower()
 COUNCIL_NAME = os.getenv("CCRA_COUNCIL_NAME", "Bristol City Council")
-OUT_DIR = os.getenv("CCRA_OUTPUT_DIR", "output/bristol")
-INPUT_JSON = f"{OUT_DIR}/evidence_library.json"
-OUTPUT_XLSX = f"{OUT_DIR}/Phase1_Evidence_Audit.xlsx"
+OUT_DIR = os.getenv("CCRA_OUTPUT_DIR", f"output/{COUNCIL_KEY}")
+os.makedirs(OUT_DIR, exist_ok=True)
+
+LIB_PATH = f"{OUT_DIR}/evidence_library.json"
+XLSX_OUT = f"{OUT_DIR}/Phase1_Evidence_Audit.xlsx"
 
 
-def main():
-    if not os.path.exists(INPUT_JSON):
-        raise FileNotFoundError(f"Missing {INPUT_JSON}. Run 'py test_phase1.py' first.")
-
-    with open(INPUT_JSON, "r", encoding="utf-8") as f:
+def export_audit_workbook():
+    print(f"Phase 1B Excel Export -> Generating CCRA4-IA Evidence Audit for {COUNCIL_NAME}...", flush=True)
+    with open(LIB_PATH, "r", encoding="utf-8") as f:
         records = json.load(f)
 
-    wb = Workbook()
+    wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Phase 1 Evidence Audit"
-    ws.views.sheetView[0].showGridLines = True
+    ws.title = "CCRA4 Evidence Audit"
 
-    # Executive Styling Palette
-    navy_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
-    hdr_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
-    zebra_fill = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
-    ok_fill = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
-    warn_fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+    navy_fill = PatternFill("solid", fgColor="1B365D")
+    green_fill = PatternFill("solid", fgColor="DCFCE7")
+    amber_fill = PatternFill("solid", fgColor="FEF3C7")
+    header_font = Font(bold=True, color="FFFFFF", size=11)
+    thin = Side(border_style="thin", color="D1D5DB")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
 
-    title_font = Font(name="Calibri", size=13, bold=True, color="FFFFFF")
-    hdr_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
-    body_font = Font(name="Calibri", size=10, color="1E293B")
-    ok_font = Font(name="Calibri", size=10, bold=True, color="166534")
-    warn_font = Font(name="Calibri", size=10, bold=True, color="92400E")
-
-    thin = Side(style="thin", color="CBD5E1")
-    grid = Border(left=thin, right=thin, top=thin, bottom=thin)
-
-    # Title Banner (Row 1)
     ws.merge_cells("A1:I1")
-    ws["A1"] = f"{COUNCIL_NAME.upper()} — PHASE 1 EVIDENCE EXTRACTION & RECENCY AUDIT (2026 BASELINE)"
-    ws["A1"].fill = navy_fill
-    ws["A1"].font = title_font
-    ws["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
-    ws.row_dimensions[1].height = 30
+    ws["A1"] = f"{COUNCIL_NAME} — CCRA4-IA Statutory Evidence & Recency Audit ({datetime.now().strftime('%d %b %Y')})"
+    ws["A1"].font = Font(bold=True, size=14, color="1B365D")
+    ws["A1"].alignment = Alignment(vertical="center")
+    ws.row_dimensions[1].height = 28
 
-    # Headers (Row 3)
-    ws.append([])
     headers = [
         "Doc ID",
-        "Tier",
-        "Document Type",
-        "Title",
-        "Year",
-        "Recency (2026)",
+        "Governance Tier",
+        "Publish Year",
+        "CCRA4-IA Recency Gate",
+        "Document Title",
         "Format",
-        "Extract Status",
-        "Characters",
+        "HTTP Status",
+        "Extracted Words",
+        "Source URL",
     ]
     ws.append(headers)
-    ws.row_dimensions[3].height = 24
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=2, column=col_idx)
+        cell.fill = navy_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = border
+    ws.row_dimensions[2].height = 24
 
-    for col in range(1, len(headers) + 1):
-        c = ws.cell(row=3, column=col)
-        c.fill = hdr_fill
-        c.font = hdr_font
-        c.border = grid
-        c.alignment = Alignment(horizontal="center" if col in [5, 6, 8, 9] else "left", vertical="center")
+    for rec in records:
+        recency = rec.get("recency_status", "CCRA4-2026 Current" if int(rec.get("publish_year", 2024)) >= 2025 else "Legacy Pre-CCRA4")
+        row_vals = [
+            rec.get("doc_id", ""),
+            rec.get("tier", ""),
+            rec.get("publish_year", ""),
+            recency,
+            rec.get("title", ""),
+            rec.get("format", "PDF"),
+            rec.get("http_status", 200),
+            rec.get("word_count", 0),
+            (rec.get("url") or rec.get("source_url") or ""),
+        ]
+        ws.append(row_vals)
+        r_idx = ws.max_row
+        for c_idx in range(1, len(headers) + 1):
+            c = ws.cell(row=r_idx, column=c_idx)
+            c.border = border
+            c.alignment = Alignment(vertical="top", wrap_text=(c_idx in (5, 9)))
+            if c_idx == 4:
+                c.fill = green_fill if "2026" in recency else amber_fill
+                c.font = Font(bold=True, color="166534" if "2026" in recency else "92400E")
 
-    # Data Rows (Start Row 4)
-    for idx, r in enumerate(records, start=4):
-        chars = r.get("char_count", 0)
-        needs_ocr = r.get("needs_ocr", False)
-        status_label = "NEEDS OCR" if needs_ocr else "VERIFIED"
+    col_widths = [11, 16, 13, 22, 48, 10, 13, 16, 52]
+    for idx, width in enumerate(col_widths, start=1):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(idx)].width = width
 
-        ws.append([
-            r.get("doc_id", ""),
-            r.get("tier", ""),
-            r.get("doc_type", ""),
-            r.get("title", ""),
-            r.get("publish_year", 0),
-            r.get("recency_bucket", ""),
-            r.get("format", ""),
-            status_label,
-            chars,
-        ])
-        ws.row_dimensions[idx].height = 24
-
-        for col in range(1, len(headers) + 1):
-            c = ws.cell(row=idx, column=col)
-            c.font = body_font
-            c.border = grid
-            if idx % 2 == 1:
-                c.fill = zebra_fill
-
-            if col in [5, 6, 8]:
-                c.alignment = Alignment(horizontal="center", vertical="center")
-            elif col == 9:
-                c.alignment = Alignment(horizontal="right", vertical="center")
-                c.number_format = "#,##0"
-            else:
-                c.alignment = Alignment(horizontal="left", vertical="center", wrap_text=(col == 4))
-
-            if col == 6:
-                is_recent = r.get("recency_bucket") == "1-5 yrs"
-                c.fill = ok_fill if is_recent else warn_fill
-                c.font = ok_font if is_recent else warn_font
-            elif col == 8:
-                c.fill = warn_fill if needs_ocr else ok_fill
-                c.font = warn_font if needs_ocr else ok_font
-
-    # Embedded Vertical Bar Chart Positioned Adjacent in Column K
-    if records:
-        chart = BarChart()
-        chart.type = "col"
-        chart.style = 10
-        chart.title = f"{COUNCIL_NAME}: Extracted Evidence Volume by Source"
-        chart.y_axis.title = "Characters Extracted"
-        chart.x_axis.title = "Document ID"
-        chart.legend = None
-        chart.width = 18
-        chart.height = 11
-
-        data_ref = Reference(ws, min_col=9, min_row=3, max_row=3 + len(records))
-        cats_ref = Reference(ws, min_col=1, min_row=4, max_row=3 + len(records))
-        chart.add_data(data_ref, titles_from_data=True)
-        chart.set_categories(cats_ref)
-        ws.add_chart(chart, "K3")
-
-    col_widths = [18, 12, 22, 42, 8, 15, 22, 15, 14]
-    for col, w in enumerate(col_widths, start=1):
-        ws.column_dimensions[get_column_letter(col)].width = w
-
-    ws.freeze_panes = "A4"
-
-    os.makedirs(OUT_DIR, exist_ok=True)
     try:
-        wb.save(OUTPUT_XLSX)
-        print(f"Saved Excel Audit Workbook to: {OUTPUT_XLSX}")
+        wb.save(XLSX_OUT)
+        print(f"[PHASE 1B EXCEL COMPLETE] Saved audit workbook -> {XLSX_OUT}", flush=True)
     except PermissionError:
-        fallback = f"{OUT_DIR}/Phase1_Evidence_Audit_{datetime.now().strftime('%H%M%S')}.xlsx"
-        wb.save(fallback)
-        print(f"Original workbook was open in Excel; saved backup to: {fallback}")
+        backup = XLSX_OUT.replace(".xlsx", f"_{datetime.now().strftime('%H%M%S')}.xlsx")
+        wb.save(backup)
+        print(f"[PHASE 1B EXCEL COMPLETE] File open in Excel; saved backup -> {backup}", flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    export_audit_workbook()

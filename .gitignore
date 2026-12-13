@@ -11,3 +11,4 @@ venv/
 # Large local caches & vector databases (auto-rebuilt by run_all.py)
 data/qdrant_db_*/
 data/raw_pdfs/
+output/

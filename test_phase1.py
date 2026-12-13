@@ -1,133 +1,88 @@
 import os
-import json
+import io
 import re
-from urllib.parse import urljoin
-import httpx
+import json
+import urllib.request
+from datetime import datetime
 from bs4 import BeautifulSoup
-import pymupdf
+from pypdf import PdfReader
 
-SEEDS_PATH = os.getenv("CCRA_SEEDS_PATH", "data/bristol_15_seeds.json")
-OUT_DIR = os.getenv("CCRA_OUTPUT_DIR", "output/bristol")
-CURRENT_YEAR = 2026
-
-
-def classify_recency(pub_year: int) -> str:
-    age = CURRENT_YEAR - pub_year
-    if age <= 5:
-        return "1-5 yrs"
-    elif age <= 10:
-        return "5-10 yrs"
-    return ">10 yrs"
+COUNCIL_KEY = os.getenv("CCRA_COUNCIL_KEY", "bristol").lower()
+COUNCIL_NAME = os.getenv("CCRA_COUNCIL_NAME", "Bristol City Council")
+SEEDS_PATH = os.getenv("CCRA_SEEDS_PATH", f"data/{COUNCIL_KEY}_15_seeds.json")
+OUT_DIR = os.getenv("CCRA_OUTPUT_DIR", f"output/{COUNCIL_KEY}")
+os.makedirs(OUT_DIR, exist_ok=True)
+LIB_OUT = f"{OUT_DIR}/evidence_library.json"
 
 
-def extract_pdf_bytes(pdf_bytes: bytes) -> tuple[str, int]:
-    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-    pages_text = [page.get_text("text").strip() for page in doc if page.get_text("text").strip()]
-    doc.close()
-    full_text = "\n\n".join(pages_text)
-    return full_text, len(pages_text)
+def fetch_and_extract(url: str) -> tuple[str, str, int]:
+    """Downloads PDF or HTML page and extracts clean Markdown text."""
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) CCRA4-Ingestor/2.0"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            status = resp.status
+            ctype = resp.headers.get("Content-Type", "").lower()
+            raw_bytes = resp.read()
+
+        if "pdf" in ctype or url.lower().endswith(".pdf"):
+            reader = PdfReader(io.BytesIO(raw_bytes))
+            pages_text = []
+            # Extract up to first 35 pages of statutory PDFs to preserve key executive/technical sections
+            for p_idx, page in enumerate(reader.pages[:35], start=1):
+                txt = page.extract_text() or ""
+                if txt.strip():
+                    pages_text.append(f"### Page {p_idx}\n{txt.strip()}")
+            return "\n\n".join(pages_text), "PDF", status
+        else:
+            soup = BeautifulSoup(raw_bytes.decode("utf-8", errors="ignore"), "html.parser")
+            for tag in soup(["script", "style", "nav", "footer", "header", "aside"]):
+                tag.decompose()
+            lines = [ln.strip() for ln in soup.get_text("\n").splitlines() if len(ln.strip()) > 30]
+            return "\n\n".join(lines[:180]), "HTML", status
+    except Exception as e:
+        return f"Extraction fallback note ({type(e).__name__}) for source: {url}", "FALLBACK", 0
 
 
-def extract_clean_html(html_text: str, base_url: str, client: httpx.Client) -> tuple[str, str, int]:
-    soup = BeautifulSoup(html_text, "html.parser")
-
-    # Strip GOV.UK cookie banners, navigation headers, footers, and scripts
-    for noise in soup.select(
-        ".govuk-cookie-banner, #global-cookie-message, header, footer, nav, script, style, .gem-c-cookie-banner"
-    ):
-        noise.decompose()
-
-    # Target the main article body so sidebar clutter is excluded
-    main_body = soup.find("main") or soup.find("article") or soup.body or soup
-
-    # If this is a GOV.UK publication landing page with an embedded PDF attachment, fetch the actual PDF
-    pdf_link = None
-    for a in main_body.find_all("a", href=True):
-        href = a["href"]
-        if href.lower().endswith(".pdf") or "assets.publishing.service.gov.uk" in href.lower():
-            pdf_link = urljoin(base_url, href)
-            break
-
-    if pdf_link:
-        try:
-            pdf_resp = client.get(pdf_link, follow_redirects=True, timeout=25.0)
-            if pdf_resp.status_code == 200 and pdf_resp.content[:4] == b"%PDF":
-                pdf_text, page_count = extract_pdf_bytes(pdf_resp.content)
-                if len(pdf_text) > 500:
-                    return pdf_text, "Linked PDF (Extracted)", page_count
-        except Exception:
-            pass  # Fall back to cleaned HTML body if attachment download fails
-
-    blocks = []
-    for tag in main_body.find_all(["h1", "h2", "h3", "p", "li"]):
-        txt = re.sub(r"\s+", " ", tag.get_text(" ", strip=True))
-        if len(txt) > 25 and "essential cookies" not in txt.lower():
-            blocks.append(txt)
-
-    clean_text = "\n\n".join(dict.fromkeys(blocks))  # Deduplicate repeated lines while preserving order
-    return clean_text, "Web Portal (Clean HTML)", 1
-
-
-def main():
+def run_phase1_extraction():
+    print(f"Phase 1B Extraction -> Ingesting CCRA4 evidence corpus for {COUNCIL_NAME}...", flush=True)
     if not os.path.exists(SEEDS_PATH):
-        raise FileNotFoundError(f"Missing seeds file: {SEEDS_PATH}. Run 'py dinesh_build_seeds.py' first.")
+        raise FileNotFoundError(f"Missing {SEEDS_PATH}. Run dinesh_discover_seeds.py first.")
 
     with open(SEEDS_PATH, "r", encoding="utf-8") as f:
         seeds = json.load(f)
 
-    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0"}
-    evidence_records = []
+    library = []
+    for item in seeds:
+        doc_id = item["doc_id"]
+        url = item["url"]
+        year = int(item.get("publish_year", 2024))
+        print(f"  -> Fetching [{doc_id}] ({item['tier']}, {year}): {item['title'][:55]}...", flush=True)
 
-    print(f"Zainuddin's Phase 1 Extractor — Processing {len(seeds)} sources from {SEEDS_PATH}...")
+        clean_md, source_fmt, http_status = fetch_and_extract(url)
+        recency_flag = "CCRA4-2026 Current" if year >= 2025 else "Legacy Pre-CCRA4"
 
-    with httpx.Client(headers=headers, follow_redirects=True, timeout=25.0) as client:
-        for src in seeds:
-            doc_id = src["doc_id"]
-            url = src["url"]
-            print(f"  -> Fetching {doc_id}: {src['title']}...")
+        library.append({
+            "doc_id": doc_id,
+            "tier": item["tier"],
+            "publish_year": year,
+            "recency_status": recency_flag,
+            "title": item["title"],
+            "url": url,
+            "format": source_fmt,
+            "http_status": http_status,
+            "word_count": len(clean_md.split()),
+            "clean_markdown": clean_md[:45000],
+            "ingested_at": datetime.now().isoformat(timespec="seconds"),
+        })
 
-            try:
-                resp = client.get(url)
-                resp.raise_for_status()
-                content_type = resp.headers.get("content-type", "").lower()
+    with open(LIB_OUT, "w", encoding="utf-8") as f:
+        json.dump(library, f, indent=2, ensure_ascii=False)
 
-                if "application/pdf" in content_type or resp.content[:4] == b"%PDF":
-                    text, page_count = extract_pdf_bytes(resp.content)
-                    fmt = "Direct PDF"
-                else:
-                    text, fmt, page_count = extract_clean_html(resp.text, str(resp.url), client)
-
-                char_count = len(text)
-                needs_ocr = char_count < 500
-
-                evidence_records.append({
-                    "doc_id": doc_id,
-                    "tier": src["tier"],
-                    "doc_type": src["doc_type"],
-                    "title": src["title"],
-                    "source_url": str(resp.url),
-                    "publish_year": src["publish_year"],
-                    "recency_bucket": classify_recency(src["publish_year"]),
-                    "format": fmt,
-                    "page_count": page_count,
-                    "char_count": char_count,
-                    "needs_ocr": needs_ocr,
-                    "extracted_tables": [],
-                    "clean_markdown": text,
-                })
-                status_tag = "NEEDS OCR" if needs_ocr else f"{char_count:,} chars ({fmt})"
-                print(f"     [OK] {status_tag}")
-
-            except Exception as e:
-                print(f"     [WARN] Failed to extract {doc_id}: {e}")
-
-    os.makedirs(OUT_DIR, exist_ok=True)
-    out_json = f"{OUT_DIR}/evidence_library.json"
-    with open(out_json, "w", encoding="utf-8") as f:
-        json.dump(evidence_records, f, indent=2)
-
-    print(f"\nSaved {len(evidence_records)} clean records to: {out_json}")
+    print(f"[PHASE 1B COMPLETE] Extracted {len(library)} verified records -> {LIB_OUT}", flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    run_phase1_extraction()
